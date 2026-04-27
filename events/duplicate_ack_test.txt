@@ -1,0 +1,24 @@
+# duplicate_ack_test.txt — Triple duplicate ACK scenario
+# Demonstrates the key difference between Tahoe and Reno/NewReno:
+#   Tahoe    → resets cwnd to 1 (same as timeout)
+#   Reno     → enters Fast Recovery (cwnd = ssthresh + 3)
+#   NewReno  → enters Fast Recovery (same as Reno for 3 dup-ACKs)
+#
+# Sequence:
+#   ACKs 1-5   → Slow Start, cwnd grows to 6
+#   3x DUPACK  → congestion detected
+#   ACK 6      → recovery ACK (exits Fast Recovery for Reno/NewReno)
+#   ACKs after → normal growth in Congestion Avoidance
+ACK 1
+ACK 2
+ACK 3
+ACK 4
+ACK 5
+DUPACK 5
+DUPACK 5
+DUPACK 5
+ACK 6
+ACK 7
+ACK 8
+ACK 9
+ACK 10

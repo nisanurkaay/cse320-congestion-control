@@ -1,0 +1,28 @@
+# newreno_partial_ack_test.txt — NewReno partial ACK demonstration
+#
+# This test is SPECIFICALLY designed to show TCP NewReno's unique behaviour:
+# partial ACK handling inside Fast Recovery.
+#
+# Sequence explanation:
+#   ACKs 1-4   → Slow Start; cwnd grows to 5
+#   3x DUPACK  → Triple dup ACK on segment 4 triggers Fast Recovery
+#                ssthresh = 5/2 = 2.5  (min 2), cwnd = ssthresh+3
+#   PARTIALACK 5  → Partial ACK: only segment 5 acknowledged (not all lost data)
+#                   NewReno retransmits next missing segment, stays in Fast Recovery
+#   PARTIALACK 6  → Still partial; more missing data
+#                   Stay in Fast Recovery, retransmit again
+#   FULLACK 8     → All lost data covered; exit Fast Recovery
+#                   cwnd = ssthresh, enter Congestion Avoidance
+#   ACKs 9-10  → Normal Congestion Avoidance additive increase
+ACK 1
+ACK 2
+ACK 3
+ACK 4
+DUPACK 4
+DUPACK 4
+DUPACK 4
+PARTIALACK 5
+PARTIALACK 6
+FULLACK 8
+ACK 9
+ACK 10

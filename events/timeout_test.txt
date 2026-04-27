@@ -1,0 +1,21 @@
+# timeout_test.txt — Timeout loss scenario
+# Demonstrates: Slow Start growth, then TIMEOUT hard reset for ALL algorithms
+# Expected:
+#   - ACKs 1-6  → cwnd grows in Slow Start (1→2→3→4→5→6)
+#   - ACK 7     → cwnd reaches 7, crosses ssthresh=16 still in Slow Start
+#   - ACK 8     → cwnd 8, still growing
+#   - TIMEOUT   → ssthresh = cwnd/2, cwnd = 1, back to Slow Start
+#   - ACKs after timeout show recovery from cwnd=1
+ACK 1
+ACK 2
+ACK 3
+ACK 4
+ACK 5
+ACK 6
+ACK 7
+ACK 8
+TIMEOUT
+ACK 9
+ACK 10
+ACK 11
+ACK 12

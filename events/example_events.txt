@@ -1,0 +1,17 @@
+# example_events.txt — General mixed event sequence
+# Demonstrates: Slow Start, Congestion Avoidance, 3 dup-ACKs, and Timeout
+# Works with all algorithms: tahoe, reno, newreno
+ACK 1
+ACK 2
+ACK 3
+ACK 4
+DUPACK 4
+DUPACK 4
+DUPACK 4
+ACK 5
+ACK 6
+TIMEOUT
+ACK 7
+ACK 8
+ACK 9
+ACK 10
