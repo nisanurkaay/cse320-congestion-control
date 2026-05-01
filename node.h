@@ -48,6 +48,30 @@ typedef struct {
     int      neighbor_count;
 } NodeConfig;
 
+#define MAX_NODES 6
+#define MAX_EVENTS 128
+
+typedef enum {
+    EVT_ACK = 0,
+    EVT_DUPACK,
+    EVT_TIMEOUT,
+    EVT_PARTIALACK,
+    EVT_FULLACK
+} PacketEventType;
+
+typedef struct {
+    PacketEventType type;
+    int             ack_no;
+    int             event_id;
+    int             timestamp;
+    int             timeout_ms;
+} PacketEvent;
+
+typedef struct {
+    NodeConfig nodes[MAX_NODES];
+    int        node_count;
+} Topology;
+
 /* ------------------------------------------------------------------ */
 /* TCP congestion-control state                                         */
 /* ------------------------------------------------------------------ */
