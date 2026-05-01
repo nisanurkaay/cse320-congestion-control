@@ -152,6 +152,7 @@ Output Format
   Round | Event        | ACK      | cwnd       | ssthresh     | State                  | Explanation
 
   Every line shows one event and the resulting cwnd/ssthresh/state.
+  Forwarding logs are also printed for each event, e.g. "[A] Destination D, next hop B".
 
 ----------------------------------------------------------------------
 Nodes & Topology (six-node network)

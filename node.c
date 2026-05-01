@@ -108,6 +108,207 @@ int load_config(const char *filename, NodeConfig *config)
 }
 
 /* ================================================================== */
+/* Topology / routing helpers                                           */
+/* ================================================================== */
+
+static int find_node_index(const Topology *topo, char node_id)
+{
+    int i;
+    for (i = 0; i < topo->node_count; i++) {
+        if (topo->nodes[i].node_id == node_id)
+            return i;
+    }
+    return -1;
+}
+
+static int load_topology(Topology *topo)
+{
+    const char *files[MAX_NODES] = { "A.conf", "B.conf", "C.conf",
+                                     "D.conf", "E.conf", "F.conf" };
+    int i;
+
+    topo->node_count = 0;
+    for (i = 0; i < MAX_NODES; i++) {
+        if (!load_config(files[i], &topo->nodes[i])) {
+            printf("Could not load topology config file: %s\n", files[i]);
+            return 0;
+        }
+        topo->node_count++;
+    }
+    return 1;
+}
+
+static int compute_next_hop(const Topology *topo, char src, char dst, char *next_hop)
+{
+    int dist[MAX_NODES];
+    int prev[MAX_NODES];
+    int visited[MAX_NODES];
+    int i, j;
+    int src_idx = find_node_index(topo, src);
+    int dst_idx = find_node_index(topo, dst);
+
+    if (src_idx < 0 || dst_idx < 0)
+        return 0;
+
+    for (i = 0; i < topo->node_count; i++) {
+        dist[i] = 1000000;
+        prev[i] = -1;
+        visited[i] = 0;
+    }
+
+    dist[src_idx] = 0;
+
+    for (i = 0; i < topo->node_count; i++) {
+        int u = -1;
+        int best = 1000000;
+
+        for (j = 0; j < topo->node_count; j++) {
+            if (!visited[j] && dist[j] < best) {
+                best = dist[j];
+                u = j;
+            }
+        }
+
+        if (u < 0)
+            break;
+
+        visited[u] = 1;
+        if (u == dst_idx)
+            break;
+
+        for (j = 0; j < topo->nodes[u].neighbor_count; j++) {
+            char neighbor_id = topo->nodes[u].neighbors[j].id;
+            int cost = topo->nodes[u].neighbors[j].cost;
+            int v = find_node_index(topo, neighbor_id);
+
+            if (v < 0 || visited[v])
+                continue;
+
+            if (dist[u] + cost < dist[v]) {
+                dist[v] = dist[u] + cost;
+                prev[v] = u;
+            }
+        }
+    }
+
+    if (dist[dst_idx] >= 1000000)
+        return 0;
+
+    int path[MAX_NODES];
+    int len = 0;
+    for (i = dst_idx; i != -1; i = prev[i]) {
+        path[len++] = i;
+    }
+
+    if (len < 2)
+        return 0;
+
+    *next_hop = topo->nodes[path[len - 2]].node_id;
+    return 1;
+}
+
+static void print_forwarding_log(const NodeConfig *config,
+                                 const Topology *topo,
+                                 char dst)
+{
+    char next_hop;
+    if (config->node_id == dst) {
+        printf("[Node %c] Destination %c is local\n",
+               config->node_id, dst);
+        return;
+    }
+
+    if (compute_next_hop(topo, config->node_id, dst, &next_hop)) {
+        printf("[Node %c] Destination %c, next hop %c\n",
+               config->node_id, dst, next_hop);
+    } else {
+        printf("[Node %c] No route to destination %c\n",
+               config->node_id, dst);
+    }
+}
+
+static int parse_event_file(const char *event_file,
+                            PacketEvent events[],
+                            int max_events)
+{
+    FILE *fp = fopen(event_file, "r");
+    if (!fp) {
+        printf("Could not open event file: %s\n", event_file);
+        return -1;
+    }
+
+    char token[32];
+    int ack_no;
+    int count = 0;
+
+    while (fscanf(fp, "%31s", token) == 1) {
+        if (token[0] == '#') {
+            char rest[MAX_LINE];
+            fgets(rest, sizeof(rest), fp);
+            continue;
+        }
+
+        if (count >= max_events) {
+            printf("Event file contains too many events.\n");
+            fclose(fp);
+            return -1;
+        }
+
+        PacketEvent *event = &events[count];
+        event->event_id   = count + 1;
+        event->timestamp  = count + 1;
+        event->timeout_ms = 0;
+        event->ack_no     = 0;
+
+        if (strcmp(token, "ACK") == 0) {
+            if (fscanf(fp, "%d", &ack_no) != 1) {
+                printf("Malformed ACK event.\n");
+                fclose(fp);
+                return -1;
+            }
+            event->type   = EVT_ACK;
+            event->ack_no = ack_no;
+        } else if (strcmp(token, "DUPACK") == 0) {
+            if (fscanf(fp, "%d", &ack_no) != 1) {
+                printf("Malformed DUPACK event.\n");
+                fclose(fp);
+                return -1;
+            }
+            event->type   = EVT_DUPACK;
+            event->ack_no = ack_no;
+        } else if (strcmp(token, "TIMEOUT") == 0) {
+            event->type       = EVT_TIMEOUT;
+            event->timeout_ms = 1000;
+        } else if (strcmp(token, "PARTIALACK") == 0) {
+            if (fscanf(fp, "%d", &ack_no) != 1) {
+                printf("Malformed PARTIALACK event.\n");
+                fclose(fp);
+                return -1;
+            }
+            event->type   = EVT_PARTIALACK;
+            event->ack_no = ack_no;
+        } else if (strcmp(token, "FULLACK") == 0) {
+            if (fscanf(fp, "%d", &ack_no) != 1) {
+                printf("Malformed FULLACK event.\n");
+                fclose(fp);
+                return -1;
+            }
+            event->type   = EVT_FULLACK;
+            event->ack_no = ack_no;
+        } else {
+            printf("Unknown event token: %s\n", token);
+            fclose(fp);
+            return -1;
+        }
+
+        count++;
+    }
+
+    fclose(fp);
+    return count;
+}
+
+/* ================================================================== */
 /* TCP state initialisation                                             */
 /* ================================================================== */
 
@@ -407,16 +608,13 @@ static void print_config(NodeConfig *config)
  *   PARTIALACK <n>   (explicit NewReno partial ACK)
  *   FULLACK    <n>   (explicit NewReno full ACK)
  */
-static int run_event_file(const char *event_file, TCPState *tcp)
+static int run_event_file(const PacketEvent events[],
+                          int event_count,
+                          const NodeConfig *config,
+                          const Topology *topo,
+                          TCPState *tcp)
 {
-    FILE *fp = fopen(event_file, "r");
-    if (!fp) {
-        printf("Could not open event file: %s\n", event_file);
-        return 0;
-    }
-
-    char event[32];
-    int  ack_no;
+    int i;
 
     /* Print table header */
     printf("\nCongestion-control trace  [algorithm: %s]\n",
@@ -426,44 +624,29 @@ static int run_event_file(const char *event_file, TCPState *tcp)
     printf("----------------------------------------------------------------------------------------------------"
            "----\n");
 
-    while (fscanf(fp, "%31s", event) == 1) {
+    for (i = 0; i < event_count; i++) {
+        const PacketEvent *event = &events[i];
+        print_forwarding_log(config, topo, 'D');
 
-        if (strcmp(event, "ACK") == 0) {
-            if (fscanf(fp, "%d", &ack_no) != 1) {
-                printf("Malformed ACK event.\n"); fclose(fp); return 0;
-            }
-            on_ack(tcp, ack_no);
-
-        } else if (strcmp(event, "DUPACK") == 0) {
-            if (fscanf(fp, "%d", &ack_no) != 1) {
-                printf("Malformed DUPACK event.\n"); fclose(fp); return 0;
-            }
-            on_duplicate_ack(tcp, ack_no);
-
-        } else if (strcmp(event, "TIMEOUT") == 0) {
-            on_timeout(tcp);
-
-        } else if (strcmp(event, "PARTIALACK") == 0) {
-            if (fscanf(fp, "%d", &ack_no) != 1) {
-                printf("Malformed PARTIALACK event.\n"); fclose(fp); return 0;
-            }
-            on_partial_ack(tcp, ack_no);
-
-        } else if (strcmp(event, "FULLACK") == 0) {
-            if (fscanf(fp, "%d", &ack_no) != 1) {
-                printf("Malformed FULLACK event.\n"); fclose(fp); return 0;
-            }
-            on_full_ack(tcp, ack_no);
-
-        } else if (event[0] == '#') {
-            /* Skip comment lines in event files */
-            char rest[MAX_LINE];
-            if (fgets(rest, sizeof(rest), fp) == NULL) { /* ignore */ }
-
-        } else {
-            printf("Unknown event token: %s\n", event);
-            fclose(fp);
-            return 0;
+        switch (event->type) {
+            case EVT_ACK:
+                on_ack(tcp, event->ack_no);
+                break;
+            case EVT_DUPACK:
+                on_duplicate_ack(tcp, event->ack_no);
+                break;
+            case EVT_TIMEOUT:
+                on_timeout(tcp);
+                break;
+            case EVT_PARTIALACK:
+                on_partial_ack(tcp, event->ack_no);
+                break;
+            case EVT_FULLACK:
+                on_full_ack(tcp, event->ack_no);
+                break;
+            default:
+                printf("Unknown event type at event %d\n", event->event_id);
+                return 0;
         }
     }
 
@@ -472,7 +655,6 @@ static int run_event_file(const char *event_file, TCPState *tcp)
     printf("Simulation complete.  Final state: cwnd=%.2f  ssthresh=%.2f  %s\n",
            tcp->cwnd, tcp->ssthresh, state_name(tcp->state));
 
-    fclose(fp);
     return 1;
 }
 
@@ -483,7 +665,10 @@ static int run_event_file(const char *event_file, TCPState *tcp)
 int main(int argc, char *argv[])
 {
     NodeConfig config;
+    Topology   topo;
     TCPState   tcp;
+    PacketEvent events[MAX_EVENTS];
+    int         event_count;
 
     if (argc != 4) {
         printf("Usage  : ./node <config_file> <algorithm> <event_file>\n");
@@ -502,6 +687,15 @@ int main(int argc, char *argv[])
     /* --- Load topology config --- */
     if (!load_config(argv[1], &config)) {
         printf("Could not load config file: %s\n", argv[1]);
+        return 1;
+    }
+
+    if (!load_topology(&topo)) {
+        return 1;
+    }
+
+    event_count = parse_event_file(argv[3], events, MAX_EVENTS);
+    if (event_count < 0) {
         return 1;
     }
 
@@ -524,8 +718,11 @@ int main(int argc, char *argv[])
     printf("Initial state : cwnd=%.2f  ssthresh=%.2f  state=%s\n\n",
            tcp.cwnd, tcp.ssthresh, state_name(tcp.state));
 
+    /* --- Forwarding / routing info before simulation --- */
+    print_forwarding_log(&config, &topo, 'D');
+
     /* --- Process event file --- */
-    if (!run_event_file(argv[3], &tcp)) {
+    if (!run_event_file(events, event_count, &config, &topo, &tcp)) {
         return 1;
     }
 
