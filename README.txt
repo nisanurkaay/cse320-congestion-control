@@ -4,8 +4,8 @@ Programming Assignment: TCP Congestion Control Algorithms Comparison
 
 Authors
 -------
-  Student 1 ID : 20220808044
-  Student 2 ID : 20220808032
+  Student 1 ID : 20220808044 Nisa Nur Kaya  
+  Student 2 ID : 20220808032 İsa Ölmez
 
 Algorithm Selection
 -------------------
