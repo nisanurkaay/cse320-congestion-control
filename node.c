@@ -138,7 +138,14 @@ static int load_topology(Topology *topo)
     return 1;
 }
 
-static int compute_next_hop(const Topology *topo, char src, char dst, char *next_hop)
+
+
+/* ================================================================== */
+/* compute_full_path – returns ordered path array src→…→dst           */
+/* ================================================================== */
+
+static int compute_full_path(const Topology *topo, char src, char dst,
+                              char path_out[], int max_path)
 {
     int dist[MAX_NODES];
     int prev[MAX_NODES];
@@ -147,84 +154,133 @@ static int compute_next_hop(const Topology *topo, char src, char dst, char *next
     int src_idx = find_node_index(topo, src);
     int dst_idx = find_node_index(topo, dst);
 
-    if (src_idx < 0 || dst_idx < 0)
-        return 0;
+    if (src_idx < 0 || dst_idx < 0) return 0;
 
     for (i = 0; i < topo->node_count; i++) {
-        dist[i] = 1000000;
-        prev[i] = -1;
-        visited[i] = 0;
+        dist[i] = 1000000; prev[i] = -1; visited[i] = 0;
     }
-
     dist[src_idx] = 0;
 
     for (i = 0; i < topo->node_count; i++) {
-        int u = -1;
-        int best = 1000000;
-
-        for (j = 0; j < topo->node_count; j++) {
-            if (!visited[j] && dist[j] < best) {
-                best = dist[j];
-                u = j;
-            }
-        }
-
-        if (u < 0)
-            break;
-
+        int u = -1, best = 1000000;
+        for (j = 0; j < topo->node_count; j++)
+            if (!visited[j] && dist[j] < best) { best = dist[j]; u = j; }
+        if (u < 0) break;
         visited[u] = 1;
-        if (u == dst_idx)
-            break;
-
+        if (u == dst_idx) break;
         for (j = 0; j < topo->nodes[u].neighbor_count; j++) {
-            char neighbor_id = topo->nodes[u].neighbors[j].id;
-            int cost = topo->nodes[u].neighbors[j].cost;
-            int v = find_node_index(topo, neighbor_id);
-
-            if (v < 0 || visited[v])
-                continue;
-
-            if (dist[u] + cost < dist[v]) {
-                dist[v] = dist[u] + cost;
-                prev[v] = u;
-            }
+            char nid  = topo->nodes[u].neighbors[j].id;
+            int  cost = topo->nodes[u].neighbors[j].cost;
+            int  v    = find_node_index(topo, nid);
+            if (v < 0 || visited[v]) continue;
+            if (dist[u] + cost < dist[v]) { dist[v] = dist[u] + cost; prev[v] = u; }
         }
     }
 
-    if (dist[dst_idx] >= 1000000)
-        return 0;
+    if (dist[dst_idx] >= 1000000) return 0;
 
-    int path[MAX_NODES];
+    int stack[MAX_NODES], slen = 0;
+    for (i = dst_idx; i != -1; i = prev[i])
+        stack[slen++] = i;
+
     int len = 0;
-    for (i = dst_idx; i != -1; i = prev[i]) {
-        path[len++] = i;
-    }
+    for (i = slen - 1; i >= 0 && len < max_path; i--)
+        path_out[len++] = topo->nodes[stack[i]].node_id;
 
-    if (len < 2)
-        return 0;
-
-    *next_hop = topo->nodes[path[len - 2]].node_id;
-    return 1;
+    return len;
 }
 
-static void print_forwarding_log(const NodeConfig *config,
-                                 const Topology *topo,
-                                 char dst)
+/* ================================================================== */
+/* simulate_send – prints full hop-by-hop forwarding trace            */
+/* ================================================================== */
+
+static void simulate_send(const Topology *topo, const NodeConfig *config,
+                           char dst, const char *message)
 {
-    char next_hop;
-    if (config->node_id == dst) {
-        printf("[Node %c] Destination %c is local\n",
-               config->node_id, dst);
+    char src = config->node_id;
+    char path[MAX_NODES];
+    int  len, i;
+
+    if (src == dst) {
+        printf("[%c] Destination %c is local: %s\n", src, dst, message);
         return;
     }
 
-    if (compute_next_hop(topo, config->node_id, dst, &next_hop)) {
-        printf("[Node %c] Destination %c, next hop %c\n",
-               config->node_id, dst, next_hop);
-    } else {
-        printf("[Node %c] No route to destination %c\n",
-               config->node_id, dst);
+    len = compute_full_path(topo, src, dst, path, MAX_NODES);
+    if (len < 2) {
+        printf("[%c] No route to destination %c\n", src, dst);
+        return;
     }
+
+    printf("[%c] Destination %c, next hop %c\n", path[0], dst, path[1]);
+    for (i = 1; i < len - 1; i++)
+        printf("[%c] Forwarding message from %c to %c, next hop %c\n",
+               path[i], src, dst, path[i + 1]);
+    printf("[%c] Received message from %c: %s\n", dst, src, message);
+}
+
+/* ================================================================== */
+/* print_routing_table – Dijkstra from src, print all destinations    */
+/* ================================================================== */
+
+static void print_routing_table(const Topology *topo, char src)
+{
+    int dist[MAX_NODES], prev[MAX_NODES], visited[MAX_NODES];
+    int i, j;
+    int src_idx = find_node_index(topo, src);
+
+    for (i = 0; i < topo->node_count; i++) {
+        dist[i] = 1000000; prev[i] = -1; visited[i] = 0;
+    }
+    dist[src_idx] = 0;
+
+    for (i = 0; i < topo->node_count; i++) {
+        int u = -1, best = 1000000;
+        for (j = 0; j < topo->node_count; j++)
+            if (!visited[j] && dist[j] < best) { best = dist[j]; u = j; }
+        if (u < 0) break;
+        visited[u] = 1;
+        for (j = 0; j < topo->nodes[u].neighbor_count; j++) {
+            char nid  = topo->nodes[u].neighbors[j].id;
+            int  cost = topo->nodes[u].neighbors[j].cost;
+            int  v    = find_node_index(topo, nid);
+            if (v < 0 || visited[v]) continue;
+            if (dist[u] + cost < dist[v]) { dist[v] = dist[u] + cost; prev[v] = u; }
+        }
+    }
+
+    printf("Routing table for node %c\n", src);
+    printf("%-13s %-10s %-6s %s\n", "Destination", "Next Hop", "Cost", "Path");
+    printf("---------------------------------------------------\n");
+
+    for (i = 0; i < topo->node_count; i++) {
+        char dst = topo->nodes[i].node_id;
+
+        if (dst == src) {
+            printf("%-13c %-10s %-6d %c\n", dst, "-", 0, src);
+            continue;
+        }
+        if (dist[i] >= 1000000) {
+            printf("%-13c %-10s %-6s %s\n", dst, "-", "inf", "unreachable");
+            continue;
+        }
+
+        int stack[MAX_NODES], slen = 0;
+        for (j = i; j != -1; j = prev[j]) stack[slen++] = j;
+
+        char next_hop = (slen >= 2) ? topo->nodes[stack[slen - 2]].node_id : src;
+
+        char path_str[64] = {0};
+        char tmp[4] = {0};
+        for (j = slen - 1; j >= 0; j--) {
+            if (j < slen - 1) strncat(path_str, " -> ", sizeof(path_str) - strlen(path_str) - 1);
+            tmp[0] = topo->nodes[stack[j]].node_id;
+            strncat(path_str, tmp, sizeof(path_str) - strlen(path_str) - 1);
+        }
+
+        printf("%-13c %-10c %-6d %s\n", dst, next_hop, dist[i], path_str);
+    }
+    printf("\n");
 }
 
 static int parse_event_file(const char *event_file,
@@ -626,7 +682,6 @@ static int run_event_file(const PacketEvent events[],
 
     for (i = 0; i < event_count; i++) {
         const PacketEvent *event = &events[i];
-        print_forwarding_log(config, topo, 'D');
 
         switch (event->type) {
             case EVT_ACK:
@@ -659,32 +714,73 @@ static int run_event_file(const PacketEvent events[],
 }
 
 /* ================================================================== */
+/* interactive_mode – reads "send <dest> <msg>" commands from stdin   */
+/* ================================================================== */
+
+static void interactive_mode(const Topology *topo, const NodeConfig *config)
+{
+    char line[MAX_LINE];
+    char cmd[32];
+
+    printf("--- Interactive Mode [Node %c] ---\n", config->node_id);
+    printf("Commands:  send <dest_node> <message>   quit\n\n");
+    printf("[%c]> ", config->node_id);
+    fflush(stdout);
+
+    while (fgets(line, sizeof(line), stdin)) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+
+        if (sscanf(line, "%31s", cmd) != 1) {
+            printf("[%c]> ", config->node_id);
+            fflush(stdout);
+            continue;
+        }
+
+        if (strcmp(cmd, "quit") == 0 || strcmp(cmd, "exit") == 0) {
+            printf("Bye.\n");
+            break;
+        }
+
+        if (strcmp(cmd, "send") == 0) {
+            char *p = line + strlen("send");
+            while (*p == ' ') p++;
+            if (*p == '\0') {
+                printf("Usage: send <dest_node> <message>\n");
+            } else {
+                char dest_ch = *p++;
+                while (*p == ' ') p++;
+                simulate_send(topo, config, dest_ch, p);
+            }
+        } else {
+            printf("Unknown command '%s'. Use: send <dest> <msg>  or  quit\n", cmd);
+        }
+
+        printf("[%c]> ", config->node_id);
+        fflush(stdout);
+    }
+}
+
+/* ================================================================== */
 /* main                                                                 */
 /* ================================================================== */
 
 int main(int argc, char *argv[])
 {
-    NodeConfig config;
-    Topology   topo;
-    TCPState   tcp;
+    NodeConfig  config;
+    Topology    topo;
+    TCPState    tcp;
     PacketEvent events[MAX_EVENTS];
     int         event_count;
 
-    if (argc != 4) {
-        printf("Usage  : ./node <config_file> <algorithm> <event_file>\n");
+    if (argc != 2 && argc != 4) {
+        printf("Usage  : ./node <config_file> [<algorithm> <event_file>]\n");
         printf("Example: ./node A.conf newreno events/example_events.txt\n");
+        printf("         ./node A.conf\n");
         printf("Algorithms: tahoe | reno | newreno\n");
         return 1;
     }
 
-    /* --- Parse algorithm --- */
-    Algorithm selected = parse_algorithm(argv[2]);
-    if (selected == ALG_UNKNOWN) {
-        printf("Invalid algorithm '%s'. Use: tahoe, reno, or newreno\n", argv[2]);
-        return 1;
-    }
-
-    /* --- Load topology config --- */
     if (!load_config(argv[1], &config)) {
         printf("Could not load config file: %s\n", argv[1]);
         return 1;
@@ -694,37 +790,35 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    event_count = parse_event_file(argv[3], events, MAX_EVENTS);
-    if (event_count < 0) {
-        return 1;
-    }
-
-    /* --- Banner --- */
     printf("=============================================================\n");
     printf("  CSE320 — TCP Congestion Control Simulation\n");
     printf("  Students: 20220808044, 20220808032\n");
     printf("  Algorithm selection: (20220808044 + 20220808032) %% 3 = 2\n");
-    printf("  Selected algorithm : %s\n", algorithm_name(selected));
     printf("=============================================================\n\n");
 
-    /* --- Print node info from config --- */
     print_config(&config);
+    print_routing_table(&topo, config.node_id);
 
-    /* --- Initialise TCP state --- */
-    init_tcp(&tcp, selected);
+    if (argc == 4) {
+        Algorithm selected = parse_algorithm(argv[2]);
+        if (selected == ALG_UNKNOWN) {
+            printf("Invalid algorithm '%s'. Use: tahoe, reno, or newreno\n", argv[2]);
+            return 1;
+        }
 
-    printf("\nSelected congestion control algorithm : %s\n",
-           algorithm_name(selected));
-    printf("Initial state : cwnd=%.2f  ssthresh=%.2f  state=%s\n\n",
-           tcp.cwnd, tcp.ssthresh, state_name(tcp.state));
+        event_count = parse_event_file(argv[3], events, MAX_EVENTS);
+        if (event_count < 0) return 1;
 
-    /* --- Forwarding / routing info before simulation --- */
-    print_forwarding_log(&config, &topo, 'D');
+        init_tcp(&tcp, selected);
 
-    /* --- Process event file --- */
-    if (!run_event_file(events, event_count, &config, &topo, &tcp)) {
-        return 1;
+        printf("Selected algorithm : %s\n", algorithm_name(selected));
+        printf("Initial state      : cwnd=%.2f  ssthresh=%.2f  state=%s\n\n",
+               tcp.cwnd, tcp.ssthresh, state_name(tcp.state));
+
+        if (!run_event_file(events, event_count, &config, &topo, &tcp))
+            return 1;
     }
 
+    interactive_mode(&topo, &config);
     return 0;
 }
